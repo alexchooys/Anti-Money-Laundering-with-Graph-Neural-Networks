@@ -1,10 +1,10 @@
-"""Deliverable 3 web interface with three-seed replay, export and validated batch inference."""
+"""Final study web interface with three-seed replay, export and validated batch inference."""
 from pathlib import Path
 from fastapi import FastAPI,Query
 from fastapi.responses import HTMLResponse,JSONResponse,Response
 from pydantic import BaseModel,Field
 from src import service
-app=FastAPI(title='AML Temporal Robustness Lab v2')
+app=FastAPI(title='AML Temporal Robustness Lab')
 class LiveInput(BaseModel):features:list
 class CSVInput(BaseModel):csv_text:str=Field(max_length=2_000_000)
 def attempt(fn,*args,**kwargs):

@@ -2,10 +2,11 @@
 \documentclass[conference]{IEEEtran}
 \usepackage[T1]{fontenc}
 \usepackage{graphicx,booktabs,array,microtype}
+\usepackage{balance}
 \usepackage[hidelinks]{hyperref}
 \graphicspath{{figures_d3/}{interface_v2/}}
 \title{Temporal Robustness of Graph and Tabular Models for Illicit Bitcoin Transaction Detection}
-\author{\IEEEauthorblockN{Alex (GitHub: alexchooys)}
+\author{\IEEEauthorblockN{Yuanseng Choo (GitHub: alexchooys)}
 \IEEEauthorblockA{Applied Data Science, University of Florida\\\url{https://github.com/alexchooys}}}
 \begin{document}\maketitle
 \begin{abstract}
@@ -68,8 +69,8 @@ CSV input accepts 1--200 rows with exactly the 93 named local-feature columns. C
 The comparison tab places Deliverable 2 seed-0 AP alongside the three-seed mean and sample standard deviation. A separate paired-gain table contrasts recency with expanding history. Both views explain that additional seeds measure run variation and do not provide new independent test periods.
 
 \begin{figure*}[t]\centering
-\includegraphics[width=0.485\textwidth]{interface_explorer.png}\hfill
-\includegraphics[width=0.485\textwidth]{explorer.png}
+\includegraphics[width=0.42\textwidth]{interface_explorer.png}\hfill
+\includegraphics[width=0.42\textwidth]{explorer.png}
 \caption{Actual explorer captures. Left: Deliverable 2. Right: Deliverable 3 adds seed selection, clearer budget definitions, and threshold confusion counts. Both show XGBoost/recency/seed 0 at step 49, preserving the same results while improving interpretation.}\label{fig:ui}\end{figure*}
 
 The explorer adds seed selection and threshold confusion counts to the model, policy, snapshot, and review-budget controls. Changing the budget selects a different queue size without altering the validation threshold. The queue export contains the full selected queue, even when the browser limits the displayed rows. Low illicit support triggers a warning. Figure~\ref{fig:ui} compares genuine interface captures rather than a mockup.
@@ -95,9 +96,9 @@ MLP & .1203 & $.1303\pm.0355$ & .0457\\
 GraphSAGE & .0817 & $.1077\pm.0459$ & .0083\\\bottomrule
 \end{tabular}\label{tab:main}\end{table}
 
-\begin{figure*}[t]\centering
-\includegraphics[width=0.88\textwidth]{three_seed_comparison.pdf}
-\caption{All four adaptation policies across three seeds. Error bars show sample SD across seeds, not confidence intervals. Seed 0 appears in both deliverables. Identical XGBoost runs do not imply zero future-data uncertainty.}\label{fig:results}\end{figure*}
+\begin{figure}[!t]\centering
+\includegraphics[width=\columnwidth]{three_seed_compact.pdf}
+\caption{All four adaptation policies across three seeds. Error bars show sample SD across seeds, not confidence intervals. Seed 0 appears in both deliverables. Identical XGBoost runs do not imply zero future-data uncertainty.}\label{fig:results}\end{figure}
 
 XGBoost with recency remains strongest at mean post-shift AP 0.4053 (Table~\ref{tab:main}). Its expanding and rolling values are 0.1983 and 0.3164. MLP's recency mean is 0.1303, compared with 0.0656 for expanding and 0.1239 for rolling. GraphSAGE's recency mean is 0.1077, compared with 0.0793 for expanding and 0.1100 for rolling. Thus recency is not the best mean policy for every family, and the graph model does not win the primary comparison. Figure~\ref{fig:results} retains all policies rather than selecting favorable runs.
 
@@ -134,6 +135,8 @@ The median falls by about 66.3\%, a 2.97-fold speedup. This is a measured implem
 
 The main lesson is that refinement need not force a higher predictive score. More complete evaluation exposes seed sensitivity and unsuccessful recovery, while validated inputs, explicit metric definitions, and faster replay make the same models easier to inspect. Before Deliverable 4, priorities are a recorded browser task walkthrough, clearer presentation of remaining uncertainty, and final report/demo consistency. Additional model complexity is optional and should not replace these checks.
 
+\clearpage
+\balance
 \section{Responsible AI Reflection}
 Illicit labels reflect what investigators detected and attributed. They can encode investigative priorities and blind spots, while unknown transactions can contain undetected illicit behavior. Evaluation on known targets therefore does not establish comprehensive laundering detection. Anonymized features do not support demographic fairness claims, and degree-group analysis is a structural diagnostic rather than a fairness audit.
 

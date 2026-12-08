@@ -1,0 +1,336 @@
+\begin{abstract}
+Changing transaction patterns can weaken anti-money-laundering classifiers even when initial validation performance is strong. This study evaluates whether graph-based and local-feature models respond differently to temporal shift on the original Elliptic Bitcoin dataset. XGBoost, a multilayer perceptron (MLP), and GraphSAGE are crossed with frozen, expanding-history, rolling-window, and recency-weighted training policies. Predictions use a simulated one-snapshot label delay, fixed validation-selected thresholds, and three seeds. An audit recomputes 540 snapshot results from 600,120 repeated prediction records. Across snapshots 44--49, recency-weighted XGBoost achieves mean average precision (AP) 0.4053, compared with $0.1303\pm0.0355$ for MLP and $0.1077\pm0.0459$ for GraphSAGE; dispersion is sample standard deviation across runs. Recency-minus-expanding AP gains are largest and most consistent for the evaluated tree configuration. No model--policy--seed combination satisfies the support-aware sustained-recovery criterion by snapshot 49. Threshold, review-budget, and incoming-degree diagnostics show that GraphSAGE's weakness is not solely a threshold-selection issue. A reproducible interface separates experiment replay from live frozen-model inference, validates feature uploads, and supports human review. Contributions are the controlled adaptation comparison, transparent negative graph findings, and an auditable prototype, rather than a new graph algorithm or evidence of production-ready laundering detection.
+\end{abstract}
+\noindent\textit{Index Terms---}anti-money laundering, GraphSAGE, temporal adaptation, average precision, concept drift, human review.
+
+\section{Introduction}
+Financial-crime analysis involves both individual transaction characteristics and relationships among transactions. A classifier may identify useful patterns in historical data yet lose effectiveness when illicit activity, legitimate behavior, or investigator coverage changes. A useful research system must therefore support more than a favorable aggregate score: it should expose temporal degradation, distinguish ranking from operational decisions, and communicate uncertainty to the people examining alerts. FATF identifies opportunities for technology to improve AML/CFT processes while emphasizing implementation challenges and responsible use \cite{fatf}. This project examines a narrow technical part of that setting, not an automated compliance decision system.
+
+The original Elliptic release provides an anonymized, partially labeled Bitcoin transaction graph with ordered snapshots. Its original study already compared graph convolutional and conventional models, found strong random-forest performance, and documented a performance break associated with a dark-market shutdown around step 43 \cite{elliptic}. Repeating a tree-versus-graph comparison would add little. The central question here is instead whether the evaluated model families differ in their response to shift and in their benefit from recent-history adaptation. The reported shutdown motivates a temporal boundary; the benchmark does not identify that event as the sole causal explanation for changed performance.
+
+Three model families are necessary for interpreting this question. XGBoost represents boosted trees over local features. A multilayer perceptron uses the same local predictors while introducing neural optimization. GraphSAGE adds incoming-neighbor feature aggregation. The MLP helps distinguish an observed graph-model gap from the broader difference between trees and neural models, although differing parameter counts and training budgets prevent a strict causal isolation of graph information. The comparison is between specific, bounded configurations, not entire classes of algorithms.
+
+The study crosses these families with four policies: frozen initial training, expanding history, an eight-snapshot rolling window, and exponentially weighted recent history. Expanding history is the control for simply receiving more labels. Without it, a gain over a frozen model might be incorrectly attributed to recency even though any retraining would have helped. All adaptive policies use only labels from snapshots strictly before the prediction snapshot. The label delay is explicitly simulated because actual investigation turnaround is unavailable.
+
+The contributions are threefold. First, a $3\times4\times3$ model--policy--seed design tests adaptation under a common temporal protocol, rather than optimizing an architecture on the holdout period. Second, prediction-level audits, a support-aware recovery rule, and separate ranking, threshold, budget, and degree analyses make unfavorable outcomes inspectable. Third, an interface presents the experiments alongside validated live inference, with clear boundaries between research scores and human decisions. The principal finding is that recent-history emphasis benefits the evaluated tree configuration most consistently; the graph configuration does not outperform the local-feature alternatives on the primary post-shift comparison.
+
+The remainder describes related work, system design, the evaluation protocol, results, and the implications for practical review tools. Discussion and future work separate measured evidence from hypotheses about GraphSAGE's failures. Responsible-AI considerations address selective labels, association risk, privacy, and limits of deployment claims.
+
+\section{Related Work}
+\subsection{Transaction Classification and Graph Learning}
+Weber \emph{et al.}\ introduced the Elliptic benchmark and evaluated conventional and graph-based methods for illicit Bitcoin transaction classification \cite{elliptic}. Their findings make both temporal evaluation and a strong tree baseline essential here. The present study differs by crossing adaptation policies with three model families and asking how relative behavior changes after the reported event. It does not reproduce their full experiment or assert that different feature sets, split definitions, or graph architectures yield directly comparable numerical results.
+
+GraphSAGE learns representations by aggregating neighborhood information \cite{sage}. This property suits a graph where labeled and unknown transactions coexist: features of unknown nodes can provide context while their labels remain excluded from supervision. The implemented mean-aggregation operator follows PyTorch Geometric's separate root and neighbor transformations \cite{pyg,sagedocs}. Unlike the sampled-neighborhood training emphasized in some GraphSAGE applications, this small benchmark uses full-batch graph computation. No new aggregation operator is proposed.
+
+XGBoost is a scalable gradient-boosted tree system \cite{xgboost}. It provides a credible comparator for structured numerical data and can represent nonlinear feature interactions without graph propagation. In this experiment, the same 93 local predictors are supplied to all three families; the 72 released neighborhood aggregates are excluded. Thus the tree baseline does not quietly receive the supplied graph summaries, while GraphSAGE receives original edges as its additional information source. A future embedding-to-tree hybrid would answer a different question and is not included in the reported results.
+
+\subsection{Temporal Adaptation and Evaluation}
+Concept-drift research distinguishes changing data conditions from the learning strategies used to respond to them \cite{drift}. Here the analysis uses a fixed, literature-motivated event boundary and transparent adaptation rules rather than fitting an online drift detector. A fixed boundary makes the comparison reproducible, but it does not prove that every statistical property changes at precisely that snapshot. Recent-window refitting and exponential weighting test whether older observations become less useful than recent ones under the chosen configurations.
+
+Precision--recall analysis is useful when the positive class is rare \cite{pr}. AP evaluates ranking over multiple score cutoffs, whereas F1 evaluates one operating threshold. The scikit-learn implementation computes AP as a recall-increment-weighted precision sum \cite{sklearn,apdocs}. Reporting only accuracy would conceal the cost of missing illicit targets. Reporting only AP would conceal whether a threshold selected before the event produces a useful alert stream afterward. This project therefore retains both, and adds review-budget capture with explicitly different decision semantics.
+
+\subsection{Subgraph Context and Operational Responsibility}
+Elliptic2 extends the research direction toward illicit subgraph detection \cite{elliptic2}. It motivates future work on multi-transaction context but is a different task and dataset. This project's two-layer node classifier is not a detector of laundering chains, wallet ownership, or coordinated groups. Those distinctions matter when an innocent transaction is adjacent to suspicious activity: graph proximity can transmit information without establishing culpability.
+
+NIST's AI Risk Management Framework provides a general structure for documenting trustworthiness and risks across a system lifecycle \cite{nist}. This work applies that perspective through input validation, traceable artifacts, explicit limitations, and human-review language. It does not claim NIST certification or a comprehensive fairness assessment. Compared with prior technical work, its contribution is a bounded adaptation experiment joined to an inspectable prototype; it does not claim a new state of the art or a new compliance policy.
+
+\section{System Design and Implementation}
+\subsection{System Overview}
+The system has separate offline and interactive paths (Fig.~\ref{fig:architecture}). Offline processing validates the source CSVs, constructs temporal splits, fits models, and saves predictions, settings, and metrics. Audits recompute results before the interface reads them. The comparison and explorer views operate on these immutable experiment artifacts. They do not trigger training when a reviewer changes a control.
+
+A second path accepts feature inputs and executes the saved frozen XGBoost seed-0 model. The browser can load a verified real example, accept a named-column CSV, or expose a manual JSON array in an advanced panel. Validation precedes prediction. This distinction prevents an important usability error: users should not mistake a fast replay of stored GraphSAGE predictions for fresh graph inference on an uploaded row. Live graph inference would require appropriate edges and context, not merely 93 numbers.
+
+\begin{figure*}[t]\centering
+\includegraphics[width=.97\textwidth]{architecture_final.pdf}
+\caption{System data flow. Offline fitting and auditing produce saved experiment artifacts. Replay reads those artifacts; a separate validated-input branch executes frozen XGBoost inference. Incoming graph context is used only by GraphSAGE during its offline experiment. The interface does not refit models.}\label{fig:architecture}
+\end{figure*}
+
+\subsection{Dataset and Access}
+The original Elliptic release is obtained from the publisher's Kaggle dataset \cite{dataset}. It contains 203,769 transactions, 234,355 directed edges, and 49 ordered snapshots. The headerless feature CSV has 167 columns: transaction identifier, time step, 93 local predictors, and 72 supplied neighborhood aggregates. A separate two-column class file maps transaction identifiers to labels; another two-column file contains directed source and target identifiers. No new transaction collection or manual labeling is performed.
+
+There are 4,545 observed illicit labels, 42,019 observed licit labels, and 157,205 unknown labels. These are labels of available observations, not a complete census of financial crime. The model target maps illicit to one and licit to zero. Unknown targets are masked from supervised loss and metric calculations; treating them as licit would introduce unsupported negative examples. GraphSAGE retains their features and edges as context, so unknown does not mean absent from the graph.
+
+Raw source CSVs and credentials are excluded from the distribution. The repository includes model artifacts, saved outputs, an incoming-degree map, and one real anonymized feature example needed for the demonstration. Reproduction documentation distinguishes using those existing artifacts from downloading the original data and rerunning training. Users must observe publisher access and reuse terms; the presence of an anonymous benchmark does not authorize submitting unrelated personal banking records to a shared interface.
+
+\begin{table}[t]\caption{Temporal splits and known-label support.}\centering\small
+\begin{tabular}{lrrrr}\toprule
+Partition & Steps & Known & Illicit & Licit\\\midrule
+Initial train & 1--30 & 26,905 & 2,954 & 23,951\\
+Validation & 31--34 & 2,989 & 508 & 2,481\\
+Test & 35--49 & 16,670 & 1,083 & 15,587\\
+Post-event subset & 44--49 & 5,317 & 145 & 5,172\\\bottomrule
+\end{tabular}\label{tab:splits}\end{table}
+
+\subsection{Preprocessing and Temporal Boundaries}
+The initial training period is steps 1--30, validation is 31--34, and testing is 35--49 (Table~\ref{tab:splits}). Steps 35--42 form the pre-event evaluation phase, step 43 is reported separately as transition, and 44--49 form the post-event phase. All configurations share these boundaries. The event position is not selected to maximize a favorable result.
+
+Checks verify unique transaction identifiers, finite numerical inputs, exact feature order, valid edge endpoints, label joins, and split sizes. The supplied graph has zero edges crossing time steps. Consequently, snapshot-local graph scoring does not introduce a connection to a future snapshot through the released edges. Nevertheless, a complete snapshot is treated as available for retrospective inference; the release does not establish feature and edge availability at a real transaction's arrival time.
+
+Identifiers, time, labels, and the 72 supplied aggregate predictors are excluded from model input. Neural models use float32 local predictors standardized using labeled initial-training nodes only. That scaler is held fixed across adaptive policies. XGBoost uses the released local values without the additional neural scaler. This avoids training the scaler on future observations while preserving a common local predictor set. Holding it fixed also limits this experiment: the effects of adapting normalization are not studied.
+
+Training and validation graph tensors contain 123,287 and 12,978 total nodes with 142,784 and 14,059 edges. The test graph contains 67,504 nodes and 77,512 edges. These totals include unknown nodes, whereas Table~\ref{tab:splits} counts only supervised targets. Node-index maps align features, edges, masks, and sample weights. Saved preprocessing records make these distinctions explicit rather than assuming that a tabular row index is a valid graph index.
+
+\subsection{Model Components}
+XGBoost uses 150 trees, maximum depth four, learning rate 0.05, histogram construction, two CPU threads, and CUDA fitting. Full-row and full-feature sampling are retained. The positive-class weight is the initial training negative/positive ratio, 8.107989. These bounded settings provide a fast structured-data baseline without a large architecture search. The initial seed-0 fit took 1.51 seconds and achieved validation AP 0.9634; this single-fit timing is not the runtime of the complete adaptation study.
+
+The MLP has widths $93\rightarrow64\rightarrow64\rightarrow1$, ReLU activations, dropout 0.2, and 10,241 trainable parameters. It predicts from local features without edges. GraphSAGE uses two mean-aggregation layers of width 64, ReLU and dropout 0.2 after each, followed by a scalar output. It has 20,289 parameters. Both are implemented in PyTorch \cite{torch}; graph operations use PyTorch Geometric \cite{pyg}.
+
+For a node $v$ at layer $\ell$, the implemented graph operation can be summarized as
+\begin{equation}
+\mathbf{z}_v^{(\ell+1)}=W_r^{(\ell)}\mathbf{h}_v^{(\ell)}+
+W_n^{(\ell)}\underset{u\in\mathcal{N}_{\rm in}(v)}{\operatorname{mean}}\mathbf{h}_u^{(\ell)}+b^{(\ell)}.
+\label{eq:sage}
+\end{equation}
+The first representation is the standardized local feature vector. Nonlinearities and dropout follow the aggregation layers; a linear output produces the logit. Original directed edges determine incoming context. The implementation does not symmetrize edges, add neighbor labels as predictors, or apply output-vector normalization. Its behavior follows the PyG root-plus-neighbor operator \cite{sagedocs}; two layers permit information from up to two incoming hops. Figure~\ref{fig:messages} illustrates information flow, not a discovered illicit chain.
+
+\begin{figure}[t]\centering\includegraphics[width=\columnwidth]{message_passing.pdf}
+\caption{Conceptual incoming message flow. Two layers can carry feature information from $a$ through $b$ to $v$, alongside $v$'s own features and other incoming context. The drawing is illustrative, not an extracted transaction path. Edges and predictions do not establish a participant's intent.}\label{fig:messages}\end{figure}
+
+Both neural models use Adam \cite{adam}, learning rate 0.001, and weight decay $10^{-4}$. Initial training permits 200 epochs, with patience 25 and minimum validation-AP improvement $10^{-5}$. The selected epoch budget and operating threshold are retained separately for each family and seed. Table~\ref{tab:settings} reports the resulting settings; variation across runs therefore includes validation selection, not only initialization.
+
+\begin{table}[t]\caption{Validation-selected settings. Neural epoch is the selected checkpoint, not total early-stopping epochs.}\centering\small
+\begin{tabular}{lrrrr}\toprule
+Model & Seed & Epoch & Val. AP & Threshold\\\midrule
+XGBoost & 0/1/2 & -- & .9634 & .70\\
+MLP & 0 & 145 & .8800 & .80\\
+MLP & 1 & 200 & .8840 & .80\\
+MLP & 2 & 101 & .8706 & .70\\
+GraphSAGE & 0 & 73 & .8164 & .85\\
+GraphSAGE & 1 & 199 & .8935 & .90\\
+GraphSAGE & 2 & 60 & .7989 & .85\\\bottomrule
+\end{tabular}\label{tab:settings}\end{table}
+
+\subsection{Computing and Reproducibility}
+Real-data training runs used a Colab Tesla T4 with approximately 14.6 GB available device memory. Recorded environments include Python 3.13, CUDA-enabled PyTorch 2.14.1, PyTorch Geometric 2.8.1, and XGBoost 3.4.1. Numerical checks verified GPU operations and forward-pass shapes before graph fitting. Inference and artifact analysis can run on CPU without training dependencies. Requirements files express compatible ranges; recorded run information is necessary for closer environment reconstruction because a range file is not a complete dependency lock.
+
+The repository separates data helpers, models, training references, audits, services, and browser code. Executed seed-0 and training-only extension notebooks retain visible outputs. Each saved run includes settings and predictions; the audit verifies target identities, thresholds, and recomputed metrics. The simplified demo launcher uses the included checkpoint, while full adaptive retraining uses the documented notebooks. A frozen-model script alone is not represented as a reproduction of every experiment.
+
+\section{Experimental Methodology}
+\subsection{Adaptation Policies and Label Availability}
+Frozen models use initial training labels from steps 1--30 throughout the test period. At prediction step $t$, adaptive models can use known labels only from steps $s<t$. Expanding history retains every eligible labeled observation. Rolling history retains the previous eight snapshots. Recency uses all eligible history but gives a sample from step $s$ unnormalized weight
+\begin{equation}
+\widetilde{w}_{s,t}=2^{-((t-1)-s)/4}.
+\label{eq:recency}
+\end{equation}
+Weights are normalized to mean one in the training sample. Four steps therefore halve relative influence. The width and half-life remain fixed; no test-period search chooses them.
+
+Adaptive fitting starts from scratch at every test snapshot. Neural refits use the corresponding family's and seed's validation-selected epoch budget, with the run seed reset rather than warm-starting the prior checkpoint. Sample weighting and the fixed positive-class weight are combined in binary cross-entropy. If $q_i=\sigma(z_i)$ and $\alpha=8.107989$, the neural objective is
+\begin{equation}
+\mathcal{L}=-\frac{\sum_i w_i[\alpha y_i\log q_i+(1-y_i)\log(1-q_i)]}{\sum_i w_i}.
+\end{equation}
+Only eligible known targets enter the sum. Unknown-node feature context does not make their unavailable labels eligible. XGBoost receives the corresponding sample weights and fixed class weighting.
+
+The one-step delay is a simulation of label arrival, not a measured investigative service level. At step 35, adaptive histories can already include validation labels through 34, while frozen models cannot. Therefore frozen-to-adaptive gains combine additional historical labels with retraining choices. Recency versus expanding is the cleaner contrast for emphasizing recent data while retaining all eligible observations. Rolling also changes which observations are retained, so it tests forgetting as well as weighting.
+
+\subsection{Threshold Selection and Primary Metrics}
+Initial validation F1 selects thresholds from 0.05 to 0.95 in increments of 0.05, preferring the larger threshold on exact ties. Those thresholds remain fixed for all policies in that model--seed run. No test labels are used to choose a replacement threshold or to extend training after viewing outcomes. Validation contains 508 illicit targets, including 342 at step 32, so apparent validation precision does not guarantee stable later operating behavior.
+
+The primary ranking metric is AP, computed independently within each snapshot. With recall increments $R_j-R_{j-1}$ and precision $P_j$, the implementation uses
+\begin{equation}
+\operatorname{AP}=\sum_j(R_j-R_{j-1})P_j.
+\end{equation}
+This is not a trapezoidal PR-area calculation \cite{apdocs}. Precision, recall, F1, and confusion counts describe the fixed operating threshold. AP is not classification accuracy, illicit prevalence, or the probability that a particular alert is correct.
+
+For each seed, phase AP is the arithmetic mean of snapshot AP values. The primary post-event mean is
+\begin{equation}
+\overline{A}_{m,p,r}=\frac{1}{6}\sum_{t=44}^{49}A_{m,p,r,t},
+\end{equation}
+followed by the mean and sample standard deviation across the three seeds $r$. Each snapshot receives equal weight despite different support. The resulting SD summarizes run variability on the same snapshots; it is not a confidence interval for future time periods. No significance claim is based on treating reused transactions or correlated snapshots as independent trials.
+
+\subsection{Recovery and Secondary Diagnostics}
+Sustained recovery requires two consecutive post-event snapshots with F1 at least 90\% of the combination's mean pre-event F1 over steps 35--42. Each snapshot in the pair must contain at least ten illicit and ten licit known targets. The minimum-support condition reduces conclusions driven by a handful of positives. It can also prevent recovery confirmation within a short observation horizon. The outcome explicitly permits ``not observed by 49.''
+
+Review-budget diagnostics sort scores within each snapshot and inspect the top $k=\lceil b n/100\rceil$ transactions for budgets $b\in\{1,5,10,20\}$. Precision at budget is the known-illicit share of that queue; recall at budget is its share of the snapshot's known illicit targets. Stable sorting makes ties reproducible, and rounding can make the actual fraction slightly larger than the requested percentage. These retrospective queues contain known-label targets only. They do not estimate precision when an operational queue also contains unknown transactions.
+
+Incoming-degree diagnostics use a map derived from the original directed edges, not neighbor labels. Known-label predictions are grouped into zero, one, or at least two incoming edges. AP pools transactions within a phase/degree stratum before seed summaries. A separate PR diagnostic pools all post-event transactions for seed 0. These pooled metrics are explicitly secondary: pooling changes support weighting and compares scores across independently refitted snapshots, which may have different scales. Their values must not replace snapshot-macro AP in the main comparison.
+
+\subsection{Audit and Evidence Boundaries}
+The experiment yields 36 model--policy--seed combinations, each evaluated at 15 snapshots, for 540 metric rows. Across combinations there are 600,120 prediction records but only 16,670 distinct known-label test targets. The audit verifies identical target/step joins, finite scores, binary labels, threshold-derived decisions, and agreement between saved and recomputed metrics. All 216 degree-diagnostic rows are separately recomputed from the saved map and predictions.
+
+The final diagnostics reanalyze existing holdout scores; they do not add a new training run or an independent holdout. The original seed-0 results remain included, rather than being replaced by a favorable later seed. This analysis-runtime verification checks artifacts and backend behavior. The retained Colab records support actual training, native inference parity, degree extraction, and the callback benchmark. A browser walkthrough and an independent usability study are distinct evidence types and are not inferred from backend tests.
+
+\section{Evaluation and Results}
+\subsection{Temporal Support and Frozen Degradation}
+The data contain substantial label imbalance and uneven support across snapshots (Fig.~\ref{fig:support}). The entire test period includes 1,083 illicit targets, but only 145 occur after the event boundary. Post-event steps 45 and 46 contain five and two illicit targets, respectively. A change of one correct prediction can therefore move recall sharply in those snapshots. Support must accompany a curve rather than being hidden behind a single overall number.
+
+\begin{figure}[t]\centering\includegraphics[width=\columnwidth]{support.pdf}
+\caption{Observed illicit counts by snapshot, recomputed from real-data count artifacts. The dashed line marks step 43. Counts describe observed labels, not the true prevalence of laundering. Steps 45 and 46 have only five and two illicit targets.}\label{fig:support}\end{figure}
+
+For seed 0, frozen pre-event mean AP is approximately 0.9040 for XGBoost, 0.7452 for MLP, and 0.6947 for GraphSAGE. Corresponding post-event means fall to 0.0789, 0.0938, and 0.0716. Thus the strong initial XGBoost validation result does not imply temporal robustness. Degradation appears in local-feature and graph models, consistent with the need to test adaptation rather than assume graph context supplies invariance.
+
+Those pre/post changes do not isolate a causal shutdown effect. Label prevalence, observed transaction characteristics, and investigator attribution can all contribute. The release supplies a useful benchmark event, not a randomized intervention or a complete record of criminal behavior. The result establishes a practical failure of the frozen configurations on later labeled snapshots, within the study's scope.
+
+\subsection{Crossed Model--Policy Comparison}
+Table~\ref{tab:main} retains all 12 family--policy results. Recency-weighted XGBoost has the largest mean post-event AP, 0.4053. Its expanding and rolling values are 0.1983 and 0.3164. MLP recency reaches $0.1303\pm0.0355$, compared with $0.0656\pm0.0075$ for expanding and $0.1239\pm0.0341$ for rolling. GraphSAGE recency reaches $0.1077\pm0.0459$, while rolling is slightly higher at $0.1100\pm0.0429$. Recency is therefore not the best mean policy for every model family.
+
+\begin{table}[t]\caption{Post-event snapshot-macro metrics, mean $\pm$ sample SD across three seeds. F1 uses fixed validation thresholds.}\centering\footnotesize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llcc}\toprule
+Model & Policy & AP & F1\\\midrule
+XGBoost & Frozen & $.0789\pm.0000$ & $.0242\pm.0000$\\
+& Expanding & $.1983\pm.0000$ & $.0872\pm.0000$\\
+& Rolling & $.3164\pm.0000$ & $.2120\pm.0000$\\
+& Recency & $\mathbf{.4053\pm.0000}$ & $\mathbf{.2685\pm.0000}$\\\midrule
+MLP & Frozen & $.1078\pm.0216$ & $.0167\pm.0072$\\
+& Expanding & $.0656\pm.0075$ & $.0122\pm.0014$\\
+& Rolling & $.1239\pm.0341$ & $.0423\pm.0214$\\
+& Recency & $.1303\pm.0355$ & $.0457\pm.0298$\\\midrule
+GraphSAGE & Frozen & $.0979\pm.0482$ & $.0158\pm.0025$\\
+& Expanding & $.0793\pm.0057$ & $.0093\pm.0083$\\
+& Rolling & $.1100\pm.0429$ & $.0019\pm.0033$\\
+& Recency & $.1077\pm.0459$ & $.0083\pm.0143$\\\bottomrule
+\end{tabular}\label{tab:main}\end{table}
+
+\begin{figure}[t]\centering\includegraphics[width=\columnwidth]{three_seed_compact.pdf}
+\caption{All-policy AP comparison. The same holdout snapshots are reused across seeds; variation reflects run configuration and validation selection, not new time periods.}\label{fig:allpolicies}\end{figure}
+
+\begin{figure*}[t]\centering\includegraphics[width=.96\textwidth]{temporal_recency_seeds.pdf}
+\caption{Recency-policy temporal AP across seeds, retained from the executed three-seed evaluation. The event boundary separates steps 35--42, transition 43, and post-event 44--49. Late rebounds and low-support variation should be read alongside the support counts and recovery definition.}\label{fig:temporal}\end{figure*}
+
+Figure~\ref{fig:temporal} preserves the snapshot trajectory instead of reducing the comparison to a phase mean. Within-seed recency-minus-expanding AP gains average $0.2070\pm0.0000$ for XGBoost, $0.0647\pm0.0296$ for MLP, and $0.0284\pm0.0403$ for GraphSAGE. This paired contrast supports the narrower conclusion that recent-history emphasis benefits the evaluated tree configuration more consistently. It does not prove a universal advantage of boosted trees, a causal graph penalty, or statistical significance across future datasets.
+
+XGBoost's identical values across seeds follow its full-row/full-feature configuration in the recorded environment. A zero SD over these runs is not evidence that its performance is certain. Neural seed variation includes differences in selected epochs and thresholds, and the sample is only three runs. Parameter counts, optimization, and model capacity are not matched exactly. The primary outcome is an honest comparison of practical configurations under a shared data protocol.
+
+\subsection{Ranking Versus Threshold Behavior}
+The graph model's low F1 could have resulted from a threshold that no longer matches shifted scores, poor ranking, or both. Table~\ref{tab:pooled} separates these effects for recency seed 0 by pooling the 5,317 post-event known-label transactions. XGBoost finds 51 of 145 illicit targets at its fixed threshold, with 33 false alerts. MLP finds three with 24 false alerts. GraphSAGE finds none while flagging three licit targets. The graph threshold of 0.85 produces a very sparse alert stream, so low threshold recall alone cannot establish whether its scores contain useful ranking information.
+
+\begin{table}[t]\caption{Pooled post-event recency diagnostics, seed 0 only. Pooled AP differs from the primary macro AP.}\centering\small\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrrr}\toprule
+Model & AP & TP & FP & FN & TN\\\midrule
+XGBoost & .4447 & 51 & 33 & 94 & 5,139\\
+MLP & .0746 & 3 & 24 & 142 & 5,148\\
+GraphSAGE & .0423 & 0 & 3 & 145 & 5,169\\\bottomrule
+\end{tabular}\label{tab:pooled}\end{table}
+
+The PR diagnostic (Fig.~\ref{fig:pr}) and threshold-independent snapshot AP also show weak graph ranking. The pooled seed-0 GraphSAGE AP is 0.0423, against observed pooled prevalence approximately 0.0273. Across seeds its primary recency AP remains below XGBoost and below MLP's mean. A different threshold could change its precision--recall tradeoff, but this evidence does not support describing the problem as threshold selection alone. No improved threshold is selected from the test data in response.
+
+\begin{figure}[t]\centering\includegraphics[width=\columnwidth]{pooled_pr_seed0.pdf}
+\caption{Secondary pooled PR diagnostic for recency seed 0, snapshots 44--49. The horizontal line shows observed pooled prevalence. Cross-snapshot pooling changes the estimand and is not the primary ranking comparison. No curve cutoff is used to retune a model.}\label{fig:pr}\end{figure}
+
+The selected high neural thresholds are consequences of initial validation F1 under weighted training; they are not calibrated probabilities. A score of 0.85 is not an 85\% laundering probability, nor is a score below 0.70 evidence of legitimacy. After shift, changes in score distributions can affect threshold decisions independently of ranking. This is why AP, confusion counts, and review-budget outcomes must be interpreted together.
+
+\subsection{Review Capacity and an Interpretable Example}
+At a 10\% review budget, recency mean post-event snapshot recall is 0.6967 for XGBoost, 0.2864 for MLP, and 0.1489 for GraphSAGE. Corresponding mean precision is 0.2828, 0.1242, and 0.0757. These averages first summarize snapshots within each seed, then seeds. Figure~\ref{fig:budget} shows the capture/capacity relationship over four prespecified budgets. Ranking more transactions can increase capture while consuming more analyst capacity; it does not improve the underlying fitted model.
+
+\begin{figure*}[t]\centering\includegraphics[width=.94\textwidth]{review_budget.pdf}
+\caption{Post-event recency recall at per-snapshot review budgets. Points are means across seeds of snapshot-macro recall; bars show sample SD across the same three runs. Queues contain known-label transactions only, so the plot is not an estimate of operational alert precision over all unknown transactions.}\label{fig:budget}\end{figure*}
+
+Step 49 provides a concrete interface walkthrough. For XGBoost/recency/seed 0, there are 476 known-label targets, including 56 illicit. AP is 0.9360. The validation threshold 0.70 flags 42 transactions: 39 true positives and three false positives, with 17 missed illicit and 417 true negatives. Precision is 0.9286 and recall is 0.6964. In contrast, the 10\% budget selects $\lceil47.6\rceil=48$ transactions, including 44 illicit and four licit, giving precision 0.9167 and recall 0.7857.
+
+Both statements are correct because the rules differ. The interface presents threshold decisions separately from a budget-ranked queue. It does not claim that changing the budget retrains the model or changes the frozen threshold. This strong final snapshot is also not representative of the entire post-event period: the macro AP is substantially lower, and sustained recovery remains unconfirmed. Selecting only this demonstration snapshot for a headline result would misrepresent the experiment.
+
+\subsection{Recovery and Structural Diagnostics}
+Only pairs 47--48 and 48--49 meet the recovery rule's minimum-label support requirement. None of the 36 combinations meets both support and F1 conditions. Recovery is therefore not observed by step 49. A final-step rebound cannot satisfy a two-consecutive-step rule without enough follow-up. This is a bounded statement about the available horizon, not proof of permanent failure or an assertion that no future adaptation could work.
+
+Table~\ref{tab:degree} stratifies post-event recency predictions using incoming degree. The zero-incoming group contains 116 illicit targets, whereas groups with one and at least two incoming edges contain only 14 and 15. GraphSAGE shows no consistent mean AP advantage in these strata. Zero incoming degree is not equivalent to isolation: outgoing edges can still exist, and node features and optimization remain relevant even when incoming context is absent.
+
+\begin{table}[t]\caption{Post-event recency degree diagnostic. AP pools within each group and phase, then averages seeds.}\centering\footnotesize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrrr}\toprule
+Incoming & Known & Illicit & XGB & MLP & SAGE\\\midrule
+0 & 2,109 & 116 & .5869 & .1429 & .1217\\
+1 & 2,437 & 14 & .1986 & .0428 & .0266\\
+2+ & 771 & 15 & .4199 & .0940 & .0834\\\bottomrule
+\end{tabular}\label{tab:degree}\end{table}
+
+The degree-map audit checks 203,769 unique node identifiers and an incoming-degree sum of 234,355, matching the edge count. The 216 saved diagnostic rows recompute successfully. However, markedly different prevalence and small positive counts restrict interpretation. These groups cannot establish that additional edges cause errors, that a graph model harms connected people, or that the same pattern will hold elsewhere. They are a structural error diagnostic, not a demographic fairness audit.
+
+\subsection{Inference Correctness and Responsiveness}
+A retained verification compares native inference, saved predictions, and the portable tree evaluator on 50 real feature rows. Maximum absolute native-versus-saved score difference is $2.93\times10^{-8}$; portable-versus-native difference is $5.97\times10^{-8}$, within the $10^{-5}$ tolerance. The live example is transaction 54,751,137 from step 35, observed licit, with score approximately 0.020136 and threshold 0.70. It validates the wiring for a selected case rather than estimating performance.
+
+The paired Colab callback benchmark uses XGBoost/recency/seed 0/step 49/10\% workload in one Python 3.13.16 process. It verifies equal metrics and queue identifiers, warms each version three times, then alternates execution order for 30 measurements per version. Caching and avoiding repeated work reduce median callback time from 55.19 to 18.60 ms (Table~\ref{tab:latency}), approximately 66.3\% lower or a 2.97-fold speedup.
+
+\begin{table}[t]\caption{Measured warm Python callback latency in Colab.}\centering\small
+\begin{tabular}{lrr}\toprule
+Implementation & Median (ms) & 95th percentile (ms)\\\midrule
+Earlier callback & 55.19 & 64.01\\
+Cached callback & 18.60 & 21.57\\\bottomrule
+\end{tabular}\label{tab:latency}\end{table}
+
+This timing excludes HTTP, network, browser rendering, startup, and human task time. Hardware load and cache state can change it. Final one-click interface edits reuse the verified backend but have not been rebenchmarked as a browser workflow. A separate local callback run remains archived without mixing its measurements into the Colab table. No training-speed, financial-savings, or energy claim is inferred from callback latency.
+
+\section{Human--Computer Interaction and Demonstration}
+\subsection{Interaction Design}
+The interface supports three tasks: compare experiment outcomes, inspect a historical snapshot, and run a supported live model. Distinct tabs and explanatory text keep those tasks separate. The comparison view retains every model and policy, the original seed-0 baseline, and three-seed dispersion. An ``Inspect'' action transfers the selected family and policy into the explorer, reducing manual setup without hiding what is being replayed.
+
+The explorer exposes model, policy, seed, snapshot, and integer review-budget controls. It displays support counts, AP, fixed-threshold F1, budget precision and recall, a temporal chart, threshold confusion counts, and a ranked review queue. Low-positive-support warnings accompany unstable snapshots. CSV export includes the complete selected queue even when the browser displays only its first 100 rows. Stable sorting and selection validation make the displayed and exported results traceable to the same experiment.
+
+\begin{figure}[t]\centering\includegraphics[width=\columnwidth]{explorer.png}
+\caption{Genuine captured explorer from the executed D3 prototype, retained as historical interface evidence. It shows experiment controls, metrics, and separate threshold and queue outputs. The final interface retains this view and adds the one-click entry path described in the text.}\label{fig:ui}\end{figure}
+
+Peer feedback identified manual entry of 93 feature values as unnecessary friction. The final input view therefore adds ``Run verified example now,'' which loads the included real feature array and executes inference in one action. The raw JSON editor remains available under an advanced disclosure panel. Existing example loading, CSV download, named-column upload, and batch-prediction export remain. A graph-context explanation explicitly states that incoming connections transmit features and do not establish guilt.
+
+These are implemented usability features, not measured human-performance gains. Historical screenshots document the actual earlier comparison, explorer, and blank input layouts; a blank layout is not evidence of a successful batch prediction. The final HTML, API, and two browser-independent JavaScript input-flow cases have been checked. Independent user testing has not been conducted. This boundary avoids attributing demonstrated user outcomes to a code change alone.
+
+\subsection{Validation, Error Handling, and Transparency}
+CSV input requires exactly \texttt{local\_00} through \texttt{local\_92}. The server aligns columns by name and accepts 1--200 rows within a two-megabyte limit. Missing, duplicate, and extra headers, invalid numbers, booleans in JSON, and values that are nonfinite in float32 are rejected. Uploaded tree-model values must retain original local-feature scale; the neural standardizer must not be applied. Model scores appear with the threshold, engine identity, and human-review note.
+
+The backend uses FastAPI request models and explicit semantic validation \cite{fastapi}. Eight test methods pass, including all 540 replay selections, real-example/CSV agreement, reordered feature columns, invalid inputs, exact queue export, summary controls, and low-support warnings. These tests validate response content and service logic. They do not measure screen-reader performance, browser-specific downloads, user comprehension, authentication, or deployment security.
+
+The portable evaluator allows the included numeric checkpoint to run without a GPU or native XGBoost dependency. Native inference is available through an optional dependency. Its support is intentionally limited to the distributed model; parity on 50 rows does not establish equivalence for arbitrary XGBoost models or all conceivable inputs. Clear engine labeling and a simple launch path are preferable to implying unsupported portability.
+
+\subsection{Demonstration and Reproduction Status}
+Source and run instructions are available at \url{https://github.com/alexchooys/Anti-Money-Laundering-with-Graph-Neural-Networks}. The prepared local demonstration launches with \texttt{python run\_demo.py}. An optional local walkthrough covers the model comparison, step-49 threshold versus review-budget example, a low-support snapshot, verified live inference, CSV validation, and appropriate-use limits.
+
+Reproduction has two levels. A reviewer can launch the included CPU prototype and recompute reported diagnostics from saved artifacts without the original source CSVs. Full fitting requires the original release, a compatible CUDA environment, and the documented training notebooks. Separating these paths gives a new reviewer an immediate verifiable output while preserving the more expensive experiment procedure. Neither path relies on a submission ZIP as the primary installation explanation.
+
+\section{Discussion}
+\subsection{What the Results Establish}
+The main empirical answer is configuration-specific: recent-history emphasis helps the evaluated XGBoost setup more consistently than the evaluated neural setups, and GraphSAGE does not win the primary post-event comparison. The expanding-history control is important because it prevents treating every benefit of additional labels as evidence for recency. The slightly higher GraphSAGE rolling mean also prevents a blanket claim that exponential weighting is always the best adaptation policy.
+
+The results demonstrate why comparative research can be useful without a new winning model. A graph classifier has additional implementation and context requirements, yet its extra information does not automatically yield robustness. In this setting, adding graph processing would need evidence of benefits beyond those achieved by a simpler local-feature pipeline. The prototype makes that tradeoff visible rather than selecting a favorable seed or showing only a late successful snapshot.
+
+The analysis also distinguishes predictive and engineering improvement. The three-seed estimate is a better characterization of variability than seed 0 alone, but it is not a tuned-model gain on new data. The callback optimization is a measured runtime improvement with unchanged outputs, while the one-click input is a concrete interaction improvement awaiting user measurement. These outcomes contribute different forms of value and should not be collapsed into a claim of higher accuracy.
+
+\subsection{Why Might GraphSAGE Underperform?}
+Several mechanisms are plausible but remain unconfirmed. First, mean aggregation may dilute informative local patterns when incoming neighbors have different roles or when relationships change. Second, original incoming-only direction may omit useful outgoing context; two layers impose a limited receptive field. Third, sparse positive labels and a fixed representation/optimization budget may make stable neural adaptation difficult. Finally, initial validation thresholds may be poorly matched to shifted score distributions.
+
+The diagnostics narrow these explanations without identifying a single cause. Low threshold recall supports an operating-point concern, while low AP and budget capture show that adjusting the threshold alone is unlikely to explain the entire gap. Incoming-degree strata reveal no consistent graph advantage, but their small illicit counts limit confidence. Poor performance in the zero-incoming group also points toward local representation, optimization, and selection differences rather than an edge-only explanation. It is not proof of any one mechanism.
+
+A causal test of edge information would require matched training with edges removed, shuffled within appropriate temporal constraints, or systematically redirected, with unchanged feature processing and comparable selection budgets. A stronger comparison could also include a root-only graph layer or a parameter-matched MLP. Those experiments were not run, so the paper does not claim that aggregation causes the observed failures, that the graph is heterophilous, or that oversmoothing has been measured.
+
+\subsection{Business Interpretation and Deployment Boundaries}
+An AML review tool has value when it helps analysts allocate finite attention and understand uncertainty. Budget capture is a useful bridge to that goal: it states what share of known illicit targets appears in a bounded queue. A budget control and exportable queue make the tradeoff tangible. They do not establish review hours saved, compliance cost reduction, or financial return because the study has no measured investigator costs, handling times, or production alert stream.
+
+A practical pilot would require prospective data access, longer and heterogeneous label delays, reliable feature availability, access control, logging policies, and ongoing monitoring. An evaluation queue that excludes unknown labels is particularly different from a real queue, where the prevalence of undetected illicit activity is unknown. Benchmark precision cannot be transferred directly to that environment. Human oversight is necessary but also requires usable evidence and a clear escalation policy; a warning banner alone is insufficient governance.
+
+The repository's audit trail and explicit score semantics provide a foundation for such work. They make a research result reproducible and inspectable, which is useful before a costly pilot. They do not certify a bank-ready system. The appropriate interpretation is a completed benchmark study and functioning prototype with bounded evidence, not automated enforcement capability.
+
+\subsection{Threats to Validity}
+External validity is limited by one anonymized Bitcoin benchmark, its historical period, and its selective observed labels. Internal validity is limited by unequal parameter counts, validation-selected neural budgets, fixed preprocessing choices, and lack of matched edge ablations. Only three seeds are used, and deterministic XGBoost settings provide little information about stochastic variability. The same holdout snapshots support multiple descriptive diagnostics, so retrospective findings should motivate confirmation rather than new claims of independent validation.
+
+Metric aggregation is another limitation. Snapshot-macro means emphasize low-support and high-support snapshots equally, while pooled measures emphasize transaction counts and cross-snapshot score comparability. The paper labels each rather than treating them as interchangeable. Recovery depends on a prespecified tolerance and support rule; the short post-event horizon restricts detection. UI correctness tests cover backend logic, while browser behavior and human trust require separate evidence. These qualifications constrain the conclusions without obscuring the consistent negative graph result in the primary comparison.
+
+\section{Future Work and Improvements}
+The first priority is to check the final one-click and CSV paths in a real browser and document any remaining interaction issues. A small task-based study could then ask users to identify the difference between threshold decisions and review-budget rankings, correct a malformed CSV, and explain a low-support warning. Task completion, errors, and comprehension should be measured before claiming improved usability or trust.
+
+The next modeling priority is a controlled edge ablation, followed by direction and neighborhood-depth checks. A frozen GraphSAGE embedding supplied to XGBoost could test whether graph representations contain information the tree learner can exploit. It should be compared with local-only XGBoost under the same delayed-label and temporal protocol. These are proposed experiments, not completed improvements or predicted wins.
+
+Adaptation could be evaluated with longer label delays, varying window/half-life settings selected on an earlier temporal validation protocol, and truly new periods or a different dataset. Any new selection should preserve an untouched final holdout. Calibration and threshold adaptation would require eligible labeled calibration data and evaluation of both ranking and decision quality. Adapting an operating point must not use the target snapshot's outcomes at prediction time.
+
+Multi-transaction and subgraph tasks are a longer-term direction \cite{elliptic2}. They could represent coordinated behavior more naturally than a node label, but require appropriate targets and safeguards for innocent participants. A two-hop connection is not a laundering-chain annotation. Future systems should separate role inference, observed attribution, and model confidence, with human review of alternative explanations. Work on deployment governance and uncertainty is at least as important as adding model complexity.
+
+\section{Responsible AI}
+\subsection{Selective Labels and Fairness Limits}
+Illicit labels reflect activity investigators detected and attributed. They can encode investigative priorities and blind spots, and unknown transactions may include undetected illicit behavior. Known-label performance therefore does not establish comprehensive laundering detection. Retraining on recently available labels may adapt to changing investigative coverage as well as changing behavior. Neither mechanism can be separated with this release alone.
+
+The anonymized attributes do not support demographic fairness claims. Incoming-degree analysis is a structural diagnostic and cannot substitute for subgroup evaluation involving affected people. Different degree groups have different observed prevalence and sparse illicit support, so a metric gap is not by itself evidence of discriminatory treatment or causal graph harm. A real deployment would need an appropriate assessment of affected populations, legal context, and routes for correction or contesting an alert.
+
+\subsection{Association Risk and Human Oversight}
+Graph proximity is especially sensitive in financial contexts. A legitimate person can receive funds from, pay, or share a transaction path with someone involved in suspicious behavior without knowledge or intent. Equation~\ref{eq:sage} describes feature mixing, not legal reasoning. Two-layer message passing can transmit context across multiple edges, but it does not prove that everyone on the path participated in laundering. The interface explicitly explains this association risk.
+
+Predictions must support human review only and must never trigger automatic sanctions, account closure, or legal accusations. Observed labels, model threshold decisions, and budget-selected queue membership are displayed as distinct concepts. A high score is not a finding of guilt; a low score is not proof of legitimacy. Class weighting makes probability-like interpretations particularly unsafe without calibration. Reviewers need source context and independent evidence beyond a numerical score.
+
+\subsection{Privacy, Transparency, and Resource Use}
+The app does not write uploaded feature arrays to disk, but hosting providers may retain request or access logs. Local demonstration is the supported default. Credentials, raw source CSVs, and unrelated personal financial records are excluded from the project distribution. A shared service would need a defined retention policy, access control, transport protection, and review of what logs capture before accepting sensitive data.
+
+Transparency includes the unfavorable GraphSAGE results, zero observed sustained recoveries, deterministic XGBoost repeats, simulated label delay, reused test snapshots, and the absence of a completed independent usability study. Historical captures are labeled as historical; final interface edits are not illustrated with fabricated screenshots. No public deployment or independent user study is claimed.
+
+Bounded model sizes, limited settings, artifact reuse, and callback caching reduce avoidable computation. No energy or carbon estimate is inferred from latency because power and full workload energy were not measured. AI tools assisted with design, code, analysis, and writing; the report's numerical claims are tied to executed training outputs, saved predictions, audits, native-inference verification, and genuine interface captures. Responsibility for checking the submission and its appropriate use remains with the author.
+
+\section{Conclusion}
+This study evaluates temporal adaptation for illicit Bitcoin transaction classification through a controlled comparison of XGBoost, MLP, and GraphSAGE under four policies and three seeds. Recency-weighted XGBoost achieves the highest mean post-event AP, 0.4053, while GraphSAGE does not win the primary comparison. Expanding-history controls show that recent-history emphasis adds more consistent benefit for the evaluated tree configuration than for the evaluated neural configurations. No combination satisfies the support-aware sustained-recovery rule within the observed horizon.
+
+Separate ranking, threshold, budget, and degree analyses make the negative graph finding more informative. They show weak graph ranking alongside conservative threshold behavior without claiming a causal explanation. The prototype connects validated preprocessing, training artifacts, prediction audits, experiment replay, and live frozen-model inference to an inspectable human-review interface. Its contribution is a reproducible and responsibly bounded answer to an adaptation question, together with an engineering foundation for further graph ablations, prospective evaluation, and measured usability work.
+
+\clearpage
+\balance
+\input{Final_References.tex}
