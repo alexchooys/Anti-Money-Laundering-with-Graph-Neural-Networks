@@ -1,4 +1,4 @@
-# AML Temporal Robustness Lab — Deliverable 3
+# AML Temporal Robustness Lab 
 
 Compare **XGBoost, MLP and GraphSAGE** under frozen, expanding-history,
 rolling-window and recency-weighted policies on original Elliptic Bitcoin
